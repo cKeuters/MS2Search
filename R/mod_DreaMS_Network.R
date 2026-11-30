@@ -266,7 +266,7 @@ mod_DreaMS_Network_server <- function(id, Feature_keys, ms2_file_path_r, selecte
         )
       }
       
-      p <- if (input$color_mode == "score") {
+      p <- if (input$color_mode == "score" && "score" %in% colnames(df)) {
         plotly::plot_ly(
           df, x = ~x, y = ~y, key = ~id, text = ~hover, hoverinfo = "text",
           source = "umap", type = "scattergl", mode = "markers",

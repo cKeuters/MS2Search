@@ -12,7 +12,7 @@
 ######################################
 
 # Test your app
-golem::set_golem_version("0.1.6")
+golem::set_golem_version("0.1.6.2")
 
 ## Run checks ----
 ## Check the package before sending to prod

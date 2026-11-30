@@ -355,15 +355,17 @@ run_analysis <- function(settings_list, sp, add_log){
           )
 
         combos <- do.call(expand.grid, components)
+        print(combos)
 
         adjustmentMass <- calculate_adjustment_mass(val$adjustments)
         
         masses <- rowSums(combos) + adjustmentMass + if("Backbone" %in% val$components) headgroupMass else 0 
-        
+        print(masses)
         found_mz <- lapply(peaks_data, findMZpeak,
                            values = masses, 
                            tol_ppm = settings_list$basicFilters$tolerance_ppm, 
                            tol_mz = settings_list$basicFilters$minimum_dalton)
+        print(found_mz)
         retained_vector <- !is.na(found_mz)
         
         add_log(paste0("Spectra after ",val$name,": ", sum(retained_vector)))

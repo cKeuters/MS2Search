@@ -13,9 +13,12 @@
 #' @importFrom stats setNames
 #' @importFrom utils write.csv read.csv combn
 #' @importFrom plotly renderPlotly plotlyOutput add_bars
+#' @import shinycssloaders
+#' @import waiter
 #' @noRd
 app_server <- function(input, output, session) {
   
+  waiter <- Waiter$new(html = spin_fading_circles(), color = "rgba(0, 0, 0, 0.5)")
   #-----------------------------------------------------------------------------
   # Reactive Values
   #-----------------------------------------------------------------------------
@@ -39,6 +42,7 @@ app_server <- function(input, output, session) {
     mode = "pos",
     project_name = "",
     newMS2data = TRUE,
+    MS2file_name = "",
     score_threshold = 0.5
   )
   # Values of Basisfilters
@@ -146,7 +150,6 @@ app_server <- function(input, output, session) {
   MetaboSelectedProjectID <- reactiveVal("")
   MetaboAnnotationData <- reactiveVal(NULL)
   
-  MS2file_name <- reactiveVal("")
   ms2_file_path <- reactive(input$ms2_file$datapath)
   
   checked_features <- reactiveVal(NULL) 
@@ -204,23 +207,8 @@ app_server <- function(input, output, session) {
     basicFilterValues$noiseFiltering_method <- input$radio_FilteringMethod
   })
   #Tools setting events
-  observeEvent(input$LipidIN_active, {
-    ToolSettings$LipidIN <- input$LipidIN_active
-  })
-  observeEvent(input$LipidIN_ppm1, {
-    ToolSettings$LipidIN_ppm1 <- input$LipidIN_ppm1
-  })
-  observeEvent(input$LipidIN_ppm2, {
-    ToolSettings$LipidIN_ppm2 <- input$LipidIN_ppm2
-  })
-  observeEvent(input$LipidIN_priority, {
-    ToolSettings$LipidIN_priority <- input$LipidIN_priority
-  })
   observeEvent(input$DreaMS_active, {
     ToolSettings$DreaMS <- input$DreaMS_active
-  })
-  observeEvent(input$DreaMS_priority, {
-    ToolSettings$DreaMS_priority <- input$DreaMS_priority
   })
   
   #Tolerance
@@ -235,7 +223,6 @@ app_server <- function(input, output, session) {
   
   # states
   observeEvent(input$mode,         { state$mode <- input$mode })
-  observeEvent(input$project_name, { state$project_name <- input$project_name })
 
   #MS1 data
   observeEvent(input$ms1_file,{
@@ -275,22 +262,25 @@ app_server <- function(input, output, session) {
     } else {
       state$newMS2data <- TRUE
       MetaboSelectedProjectID("")
-      MS2file_name(input$ms2_file$name)
+      state$MS2file_name <- input$ms2_file$name
       input$ms2_file$name
     }
   })
   
   output$MS2file_info <- renderText({
-    MS2file_name()
+    state$MS2file_name
   })
   
   # Button Start Analysis
   observeEvent(input$start_analysis, {
-    if(MS2file_name() == ""){
+    if(state$MS2file_name == ""){
       showNotification("No MS2 data selected", type="warning")
     }
     else{
-      if(state$project_name == "") state$project_name <- paste0("project_",format(Sys.time(), "%Y-%m-%d_%H-%M-%S"))
+      if(state$project_name == "") {
+        state$project_name <- paste0("project_",format(Sys.time(), "%Y-%m-%d_%H-%M-%S"))
+        updateTextInput(session = session,"project_name",value = state$project_name)
+      }
       state$screen <- "Analysis"
     }
 
@@ -307,10 +297,14 @@ app_server <- function(input, output, session) {
     state$screen <- "Analysis"
   })
   
- 
+ #export Results
   output$export_results <- downloadHandler(
     filename = function() {
-      paste0(state$project_name, "_results.csv")
+      if(is.null(input$project_name) || input$project_name == "") {
+        state$project_name <- paste0("project_",format(Sys.time(), "%Y-%m-%d_%H-%M-%S"))
+        updateTextInput(session = session,"project_name",value = state$project_name)
+      }
+      paste0(input$project_name, "_results.csv")
     },
     content = function(file) {
       
@@ -332,6 +326,7 @@ app_server <- function(input, output, session) {
     }
   )
   
+  #enable/disable brkrrba button
   observe({
     ld <- lipid_definition()
     data_available <- length(ld$chains) > 0 &&
@@ -346,8 +341,16 @@ app_server <- function(input, output, session) {
     }
   })
   
+  #export brkrrba file
   output$export_brkrrba <- downloadHandler(
     filename = function() {
+      if(is.null(input$project_name) || input$project_name == "") {
+        state$project_name <- paste0("project_",format(Sys.time(), "%Y-%m-%d_%H-%M-%S"))
+        updateTextInput(session = session,"project_name",value = state$project_name)
+      }else{
+        state$project_name <- input$project_name
+      }
+
       paste0(state$project_name, ".brkrrba")
     },
     content = function(file) {
@@ -394,8 +397,11 @@ app_server <- function(input, output, session) {
   
   output$export_project <- downloadHandler(
     filename = function() {
-      if(state$project_name == "") state$project_name <- paste0("project_",format(Sys.time(), "%Y-%m-%d_%H-%M-%S"))
-      paste0(state$project_name, ".zip")
+      if(is.null(input$project_name) || input$project_name == "") {
+        state$project_name <- paste0("project_",format(Sys.time(), "%Y-%m-%d_%H-%M-%S"))
+        updateTextInput(session = session,"project_name",value = state$project_name)
+      }
+      paste0(input$project_name, ".zip")
     },
     content = function(file) {
       save <- setup_and_save_project(create_settings_list(
@@ -426,7 +432,7 @@ app_server <- function(input, output, session) {
     pi <- settings_list$project_info
     state$project_name <- pi$project_name
     updateTextInput(session = session,"project_name",value = state$project_name)
-    
+
     state$mode <- pi$mode
     state$screen <- pi$screen
     state$score_threshold <- as.numeric(pi$score_threshold)
@@ -577,6 +583,8 @@ app_server <- function(input, output, session) {
     req(!is.null(ms2_path) || SelectedProjectID != "" || !state$newMS2data)
     req(isTRUE(inputs_valid))
     
+    waiter$show()
+
     state$screen <- "Results"
     analysis_results$running <- TRUE
     
@@ -666,7 +674,7 @@ app_server <- function(input, output, session) {
       analysis_results$log <- logs
       
       feature_keys(analysis_results$spectra$FEATURE_KEY)
-      
+      waiter$hide()
     } %...!% {
       # error handler
       analysis_results$running <- FALSE
@@ -677,6 +685,7 @@ app_server <- function(input, output, session) {
         analysis_results$log <-
           paste(readLines(log_file, warn = FALSE), collapse = "\n")
       }
+      waiter$hide()
     }
     
   })
@@ -799,7 +808,7 @@ app_server <- function(input, output, session) {
     state$newMS2data <- TRUE
     getMetaboMS1data()
     MetaboAnnotationData(getMetaboPrimaryAnnotation())
-    MS2file_name(table[[1]][1])
+    state$MS2file_name <- table[[1]][1]
   }))
   
   getMetaboMS1data <- function(){
@@ -924,7 +933,7 @@ app_server <- function(input, output, session) {
            div(class = "optional-badge", "Optional"),
            div(class = "card-title", "Optional Inputs"),
            textInput("project_name", "Project Name",
-                     value = state$project_name,
+                     value = NULL,
                      placeholder = "My Project"),
            fileInput("ms1_file", "MS1 Data (CSV)", accept = c(".csv")),
            
@@ -1073,7 +1082,9 @@ app_server <- function(input, output, session) {
     showModal(modalDialog(
       
       title = "Histogram of MS2 intensities",
-      plotlyOutput("distPlot")
+      shinycssloaders::withSpinner(plotlyOutput("distPlot"), type = 3,
+                                   color = "#286090", color.background = "white",
+                                   caption = "Loading Spectra, please wait...")
       
       ,easyClose = TRUE
     ))
@@ -1133,9 +1144,6 @@ app_server <- function(input, output, session) {
   titlePanel("MS2 Peak Filter Builder"),
   div(style = "display:flex; gap:10px; align-items:center; margin-bottom:10px;",
       actionButton("add_card", "Add peak filter", icon = icon("plus"), class = "btn-primary"),
-      selectInput("card_sort", "Order by",
-                  choices = c("Creation time" = "creation", "Mass" = "mass"),
-                  selected = "creation", width = "140px"),
       numericInput("tolerance_ppm", "Tolerance (ppm)", value = basicFilterValues$tolerance_ppm, width = "140px"),
       numericInput("minimum_dalton", "Minimum Dalton", value = basicFilterValues$minimum_dalton, width = "140px")
   ))

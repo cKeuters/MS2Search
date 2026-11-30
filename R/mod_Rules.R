@@ -320,7 +320,7 @@ mod_Rules_server <- function(id, initial, polarity, on_delete, on_duplicate, met
            max_repeat = rule_state$max_repeat,
            just_after_precursor = rule_state$just_after_precursor, 
            filter_noise = rule_state$filter_noise, 
-           sequential = rule_state$sequential, 
+           sequential = ifelse(rule_state$is_mzPeak, FALSE, rule_state$sequential), 
            fixed_order = rule_state$fixed_order,
            next_card_id = rule_state$next_card_id,
            rule_priority = rule_state$rule_priority,

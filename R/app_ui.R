@@ -11,6 +11,7 @@ app_ui <- function(request) {
   tagList(
     golem_add_external_resources(),
     shinyjs::useShinyjs(),
+    waiter::useWaiter(),
     
     fluidPage(
       create_topbar_InProject(),
@@ -124,7 +125,8 @@ app_ui <- function(request) {
                     width = 6,
                     div(id = "detailPanel", class = "detail-panel",
                         h4("Spectrum Details"),
-                        uiOutput("spectrumDetails"))
+                        shinycssloaders::withSpinner(uiOutput("spectrumDetails"), type = 1, color = "#286090"))
+                        
                   )
                 ))
           )

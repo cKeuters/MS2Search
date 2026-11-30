@@ -24,6 +24,7 @@ create_settings_list <- function(state, basicFilterValues, toolSettings, cards, 
       date = as.character(Sys.Date()),
       mode = state$mode,
       screen = state$screen,
+      MS2file_name = state$MS2file_name,
       score_threshold = state$score_threshold
     ),
     DreaMS_settings = list(
@@ -76,7 +77,6 @@ create_settings_list <- function(state, basicFilterValues, toolSettings, cards, 
 #' @importFrom jsonlite write_json
 #' @noRd
 setup_and_save_project <- function(settings_list, res_settings, results, spectra, sirius_data, output_zip_path_file) {
-  print(output_zip_path_file)
   tmp_dir <- tempfile("CeraSearch_save_dir")
   dir.create(tmp_dir)
   
@@ -342,8 +342,11 @@ create_brkrrba_file <- function(settings_list, file_path){
   #descriptors of the rules  ..................................................
   
   #function to get the combination of masses for the sequential masses
-  get_sums <- function(masses, k) {
+  get_sums <- function(masses, k, fixed_order) {
+    if(fixed_order) return(sum(masses[1:k]))
+    
     if (k == 1) return(masses)
+    print(paste("fixed_order", fixed_order))
     combos <- expand.grid(rep(list(seq_along(masses)), k))
     unique(apply(combos, 1, function(idx) sum(masses[idx])))
   }
@@ -358,9 +361,7 @@ create_brkrrba_file <- function(settings_list, file_path){
       if (isTRUE(rule$sequential)) {
         
         repeat_queries <- lapply(seq_len(rule$min_repeat), function(k) {
-          
-          vals <- sort(get_sums(masses, k))
-          
+          vals <- sort(get_sums(masses, k, rule$fixed_order))
           paste0(
             NL_or_peak,
             "=",
@@ -375,7 +376,6 @@ create_brkrrba_file <- function(settings_list, file_path){
           ":TOLERANCEMZ=",
           settings_list$basicFilters$minimum_dalton
         )
-        
       } else {
         
         query <- paste0(
