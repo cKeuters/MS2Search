@@ -1616,4 +1616,69 @@ input:checked + .slider:before {
       0 0 0 4px rgba(59,130,246,0.2);
   }
 
+/*Formula Tool Info*/
+.round-button {
+  width: 30px;
+  height: 30px;
+  margin-left: 10px;;
+  border: none;
+  border-radius: 50%;
+  background-color: white;
+  color: #337ab7;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 
+.round-button:hover {
+  background-color: rgba(59,130,246,0.2);
+}
+
+.formula-input-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 15px;
+  flex-wrap: wrap;
+}
+
+/* WICHTIG */
+.formula-input-row .shiny-input-container {
+  width: auto !important;
+  margin-bottom: 0 !important;
+}
+
+/* Label + Feld nebeneinander */
+.formula-input-row .form-group,
+.formula-input-row .shiny-input-container {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.formula-input-row label {
+  margin: 0 !important;
+}
+
+.formula-input-row input[type='number'] {
+  width: 100px !important;
+}
+
+/* Additional elements: Label links neben dem Input */
+.formula-modal .additional-elements .shiny-input-container {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+}
+
+.formula-modal .additional-elements label {
+  margin: 0 !important;
+  white-space: nowrap;
+}
+
+.formula-modal .additional-elements input {
+  width: 150px;
+  margin-top: 10px;
+}

@@ -596,6 +596,72 @@ create_brkrrba_file <- function(settings_list, file_path){
 # Result Detail calculations
 #-------------------------------------------------------------------------------
 
+createAnnotation <- function(id = NULL, formula = NULL, name = NULL, tool) {
+  data.frame(
+    id = id,
+    primaryAnnotation.formula = formula %||% "NULL",
+    primaryAnnotation.name = name %||% "NULL",
+    primaryAnnotation.tool = tool,
+    stringsAsFactors = FALSE
+  )
+}
+
+#' @title Calculate Formula from mass
+#' 
+#' @param mass Mass for the formula calculation
+#' 
+#' @noRd
+getFormulaAnnotations <- function(sirius_data, MetaboAnnotationData, spectrum_info, adduct_col, max_elements, featureID){
+  annotationDetails <- data.frame(
+    id = character(),
+    formula = character(),
+    name = character(),
+    tool = character(),
+    stringsAsFactors = FALSE
+  )
+
+  #SIRIUS
+  annotationDetails[1, ] <- createAnnotation(
+    featureID,
+    sirius_data$molecularFormula[1],
+    if(!is.null(sirius_data[["NPC.class"]][1])) paste("NPC class:", sirius_data[["NPC.class"]][1]),
+    "SIRIUS"
+  )
+  
+  #MetaboScape
+  annotationDetails[2, ] <- if (featureID %in% rownames(MetaboAnnotationData)) {
+    MetaboAnnotationData[featureID, , drop = FALSE]
+  } else {
+    createAnnotation(
+      id = featureID,
+      tool = "MetaboScape Annotation"
+    )
+  }
+
+  #MS2 file
+  annotationDetails[3, ] <- createAnnotation(
+    featureID,
+    if ("FORMULA" %in% spectraVariables(spectrum_info)) spectrum_info$FORMULA,
+    if ("NAME" %in% spectraVariables(spectrum_info)) spectrum_info$NAME,
+    "Input MS2 file"
+  )
+  
+  #Calculated formula
+  calculated_formulas <- calculateFormulaFromMass(
+    mass = spectrum_info$precursorMz,
+    adduct = unlist(spectrum_info[[adduct_col]])[1],
+    max_el = max_elements
+  )
+  annotationDetails[4, ] <- createAnnotation(
+    featureID,
+    calculated_formulas$formula[1],
+    "-",
+    "Decomposed Mass"
+  )
+  annotationDetails
+}
+
+
 #' @title Calculate Formula from mass
 #' 
 #' @param mass Mass for the formula calculation
@@ -605,7 +671,7 @@ create_brkrrba_file <- function(settings_list, file_path){
 #' @importFrom MetaboCoreUtils adducts
 #' @noRd
 calculateFormulaFromMass <- function(mass, adduct, ppm = 5,
-                                     max_el = "C100H150N10O20P2S2") {
+                                     max_elements = "C100H150N10O20P2S2") {
   
   if (is.null(adduct) || is.na(adduct) || !adduct %in% MetaboCoreUtils::adducts()$name) {
     return(
@@ -620,12 +686,16 @@ calculateFormulaFromMass <- function(mass, adduct, ppm = 5,
   }
   neutral_mass <- MetaboCoreUtils::mz2mass(mass, adduct = adduct)[1]
   
+  elements <- stringr::str_extract_all(
+    max_elements,
+    "[A-Z][a-z]?"
+  )[[1]]  
   res <- Rdisop::decomposeMass(
     mass        = neutral_mass,
     ppm         = ppm,
     z           = 0,
-    elements    = Rdisop::initializeElements(c("C", "H", "N", "O", "P", "S")),
-    maxElements = max_el
+    elements    = Rdisop::initializeElements(elements),
+    maxElements = max_elements
   )
   
   if (is.null(res) || length(res$formula) == 0) {

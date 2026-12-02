@@ -158,6 +158,16 @@ app_server <- function(input, output, session) {
   mod_DreaMS_Network_server("mod_DreaMS_Network",feature_keys,
                             ms2_file_path, selected_feature_id, 
                             reactive(analysis_results$results))
+  
+  formula_elements <- reactiveValues(
+    max_C = 50,
+    max_H = 100,
+    max_N = 10,
+    max_O = 10,
+    max_P = 3,
+    max_S = 3,
+    additional_elements = ""
+  )
 
   #-----------------------------------------------------------------------------
   # ObserveEvent of Reactive Variables
@@ -820,7 +830,7 @@ app_server <- function(input, output, session) {
     
     df <- as.data.frame(IntensityMatrix$intensities)
     colnames(df) <- lapply(samples$analysis, function(x) x$name)[[1]]
-    if(!"FEATURE_ID" %in% colnames(df)) showNotification("MS1 data has no column called 'FEATURE_ID'.")
+    #if(!"FEATURE_ID" %in% colnames(df)) showNotification("MS1 data has no column called 'FEATURE_ID'.")
     df$FEATURE_ID <- seq(nrow(df))
     ms1_data(df)
   }
@@ -1659,6 +1669,110 @@ app_server <- function(input, output, session) {
     plotMS1(ms1_data(), selected_feature_id())
   })
   
+
+  
+  #only update if not empty
+  update_formula_element <- function(value, name) {
+    if (!is.null(value) && length(value) == 1 && !is.na(value)) {
+      formula_elements[[name]] <- value
+    }
+  }
+  observeEvent(input$max_C, update_formula_element(input$max_C, "max_C"))
+  observeEvent(input$max_H, update_formula_element(input$max_H, "max_H"))
+  observeEvent(input$max_O, update_formula_element(input$max_O, "max_O"))
+  observeEvent(input$max_N, update_formula_element(input$max_N, "max_N"))
+  observeEvent(input$max_S, update_formula_element(input$max_S, "max_S"))
+  observeEvent(input$max_P, update_formula_element(input$max_P, "max_P"))
+  observeEvent(input$additional_elements,{
+    if (grepl("^([A-Z][a-z]?\\d*)*$", input$additional_elements))
+      formula_elements$additional_elements <- input$additional_elements
+  })
+
+  output$formulaTable <- renderTable({
+    req(selected_feature_id())
+    adduct_col <- intersect(c("Adduct", "adducts", "ADDUCT", "ION", "Precursor_type"),spectraVariables(analysis_results$spectra))[1]
+    
+    max_elements <- paste0(
+      "C", formula_elements$max_C,
+      "H", formula_elements$max_H,
+      "N", formula_elements$max_N,
+      "O", formula_elements$max_O,
+      "P", formula_elements$max_P,
+      "S", formula_elements$max_S,
+      formula_elements$additional_elements
+    )
+    
+    formulas <- getFormulaAnnotations(sirius_data(),
+                                      MetaboAnnotationData(),
+                                      selected_spectrum(),
+                                      adduct_col,
+                                      max_elements,
+                                      selected_feature_id()
+                                      )
+
+    formulas[,c("tool", "formula", "name")]
+  })
+
+  iv_elements <- shinyvalidate::InputValidator$new()
+  iv_elements$add_rule("additional_elements", function(value) {
+    if (is.null(value) || value == "") return(NULL)
+    if (!grepl("^([A-Z][a-z]?\\d*)*$", value)) {
+      return("Use chemical element notation, e.g. Cl4Br2F10")}
+    NULL
+  })
+  required_numeric <- function(value) {
+    if (length(value) == 0 || is.null(value) || is.na(value)) {
+      return("Required")
+    }
+    NULL
+  }
+  iv_elements$add_rule("max_C", required_numeric)
+  iv_elements$add_rule("max_H", required_numeric)
+  iv_elements$add_rule("max_O", required_numeric)
+  iv_elements$add_rule("max_N", required_numeric)
+  iv_elements$add_rule("max_S", required_numeric)
+  iv_elements$add_rule("max_P", required_numeric)
+  
+  #Window for formula tools
+  observeEvent(input$formulaTool_info,{
+
+    showModal(
+      modalDialog(
+        title = "Formula",
+        div(class = "formula-modal",
+          tableOutput("formulaTable"),
+            tags$hr(),
+            
+            h5("Maximal number of elements in decomposed mass:"),
+          div(
+            class = "formula-input-row",
+            
+            numericInput("max_C", "C", formula_elements$max_C, min = 0),
+            numericInput("max_H", "H", formula_elements$max_H, min = 0),
+            numericInput("max_O", "O", formula_elements$max_O, min = 0),
+            numericInput("max_N", "N", formula_elements$max_N, min = 0),
+            numericInput("max_S", "S", formula_elements$max_S, min = 0),
+            numericInput("max_P", "P", formula_elements$max_P, min = 0)
+          ),
+          div(
+            class = "additional-elements",
+            textInput(
+              "additional_elements",
+              "Additional elements",
+              placeholder = "Cl5Br2F10"
+            )
+          )),
+        footer = div(actionButton("dismiss_formula", "Dismiss")),
+        easyClose = TRUE
+      )
+    )
+    iv_elements$enable()
+  })
+
+  observeEvent(input$dismiss_formula, {
+    iv_elements$disable()
+    removeModal()
+  })
   
 
   
@@ -1667,15 +1781,15 @@ app_server <- function(input, output, session) {
       if (is.null(selected_feature_id())) {
         return(div(class = "placeholder-text", "Select Feature"))
       }
-
       featureID <- selected_feature_id()
 
       spectrum_info <- selected_spectrum()
       pol_col <- intersect(c("POLARITY", "IONMODE", "ionmode", "Ion_mode", "polarity"),spectraVariables(analysis_results$spectra))[1]
       adduct_col <- intersect(c("Adduct", "adducts", "ADDUCT", "ION", "Precursor_type"),spectraVariables(analysis_results$spectra))[1]
       adducts <- if(is.na(adduct_col)) "-" else paste(unlist(spectrum_info[[adduct_col]]), collapse = ", ")
-
+      
       annotationDetails <- NULL
+
       
       # 1. SIRIUS annotations
       if (!is.null(sirius_data())) {
@@ -1690,7 +1804,7 @@ app_server <- function(input, output, session) {
           )
         }
       }
-      
+
       # 2.using MetaboAnnotationData
       if (!is.null(MetaboAnnotationData())) {
         tmp <- MetaboAnnotationData()[featureID, , drop = FALSE]
@@ -1698,7 +1812,7 @@ app_server <- function(input, output, session) {
           annotationDetails <- tmp
         }
       }
-      
+
       # 3. formula from mgf
       if (is.null(annotationDetails) &&
           "FORMULA" %in% spectraVariables(spectrum_info)) {
@@ -1736,7 +1850,7 @@ app_server <- function(input, output, session) {
           primaryAnnotation.tool = "-"
         )
       }
-      
+
       tagList(
         div(
           class = "flex-distance",
@@ -1746,8 +1860,16 @@ app_server <- function(input, output, session) {
           div(class = "info-pill",strong("Name: "),
               annotationDetails$primaryAnnotation.name
           ),
-          div(class = "info-pill",strong("Tool: "),
-              annotationDetails$primaryAnnotation.tool
+          div(
+            class = "info-pill",
+            strong("Tool: "),
+            span(annotationDetails$primaryAnnotation.tool),
+            actionButton(
+              "formulaTool_info",
+              label = NULL,
+              icon = icon("pen-to-square"),
+              class = "round-button"
+            )
           )
         ),
         div(class = "detail-row",
