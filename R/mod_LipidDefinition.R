@@ -388,7 +388,7 @@ chain_block_server <- function(id, module_id, init_chain, on_remove ) {
       chain_state$priority <- input$chain_priority
     })
     
-    observeEvent(input$remove_chain, on_remove(module_id), ignoreInit = TRUE)
+    observeEvent(input$remove_chain, {on_remove(module_id)}, ignoreInit = TRUE)
     
     #--------------------------------------------------------------------------
     # Validating NumericInputs

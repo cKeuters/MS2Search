@@ -5,3 +5,4 @@
 MS2Search.Rproj
 dev/03_deploy.R
 dev/02_dev.R
+*.Rproj

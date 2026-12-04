@@ -9,14 +9,13 @@
 #' 
 #' @param state project parameters
 #' @param basicFilterValues mz, rt and count parameters, tolerances and noise filtering.
-#' @param toolSettings external tool settings
 #' @param cards parameters of Rule cards
 #' @param lipid_definition parameters of chains and validations
 #'
 #' @return Returns the list of all parameters
 #'
 #' @noRd
-create_settings_list <- function(state, basicFilterValues, toolSettings, cards, lipid_definition){
+create_settings_list <- function(state, basicFilterValues, cards, lipid_definition){
   
   settings_list <- list(
     project_info = list(
@@ -26,10 +25,6 @@ create_settings_list <- function(state, basicFilterValues, toolSettings, cards, 
       screen = state$screen,
       MS2file_name = state$MS2file_name,
       score_threshold = state$score_threshold
-    ),
-    DreaMS_settings = list(
-      active = toolSettings$DreaMS,
-      priority = toolSettings$DreaMS_priority
     ),
     basicFilters = list(
       mz_min = basicFilterValues$mz_min ,

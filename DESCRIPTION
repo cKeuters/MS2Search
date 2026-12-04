@@ -1,7 +1,7 @@
 Package: MS2Search
 Title: Annotation from MS/MS data by custom rules of the fragmentation
     pattern
-Version: 0.1.7
+Version: 0.1.7.2
 Authors@R: 
     person("Carina", "Keuters", , "ckeuters@ipb-halle.de", role = c("aut", "cre"))
 Description: Easily import MS/MS spectra from MGF, mzML, or MSP files, or

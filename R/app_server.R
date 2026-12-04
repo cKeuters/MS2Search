@@ -18,7 +18,9 @@
 #' @noRd
 app_server <- function(input, output, session) {
   
-  waiter <- Waiter$new(html = spin_fading_circles(), color = "rgba(0, 0, 0, 0.5)")
+  #waiter for running the analysis
+  waiter <- Waiter$new(html = spin_fading_circles(), color = "rgba(0, 0, 0, 0.5)") 
+  
   #-----------------------------------------------------------------------------
   # Reactive Values
   #-----------------------------------------------------------------------------
@@ -29,12 +31,14 @@ app_server <- function(input, output, session) {
   # and project configuration within the Shiny application.
   #
   # @details
-  # The following values are maintained:
+  # Variables and values:
   # \describe{
   #   \item{screen}{Current application screen.}
-  #   \item{out_dir}{Output directory for generated files.}
   #   \item{mode}{Ionization mode (e.g. `"pos"` or `"neg"`).}
   #   \item{project_name}{Name of the current project.}
+  #   \item{newMS2data}{Saves wheater the loaded Spectra data can be used or there is a new dataset that has to be loaded.}
+  #   \item{MS2file_name}{The name of the MS2 file - displayed in Setup}
+  #   \item{score_threshold}{The threshold to include or exclude spectra in the results - used for the checkboxes and flag export (initial 0.5)}
   # }
   # @keywords internal
   state <- reactiveValues(
@@ -62,6 +66,10 @@ app_server <- function(input, output, session) {
   #   \item{n_peaks_min}{Minimum number of peaks in MS2 spectrum (initial 0)}
   #   \item{n_peaks_max}{Maximum number of peaks in MS2 spectrum (initial 1000)}
   #   \item{n_peaks_priority}{priority of peak filter}
+  #   \item{min_filtering_type}{Values: percent, fixed or none - determines which filtering is used (initial fixed)}
+  #   \item{fixed_threshold}{The threshold of the fixed filtering. (initial 20)}
+  #   \item{percent_treshold}{The percentage of the maximum peak intensity used as threshold. (initial 1)}
+  #   \item{noiseFiltering_method}{Advanced noise filtering methods from MsCoreUtils. Values: MAD, SuperSmoother, wma or none. (initial none)}
   #   \item{tolerance_ppm}{Mass tolerance in ppm (initial 10)}
   #   \item{minimum_dalton}{Minimal absolute mass difference in dalton (initial 0.01)}
   # }
@@ -84,31 +92,6 @@ app_server <- function(input, output, session) {
     minimum_dalton = 0.01
   )
   
-  # Tool configuration settings
-  #
-  # Stores user-configurable settings and activation states for
-  # external Analysis tools used by the application.
-  #
-  # @details
-  # The following settings are available:
-  # \describe{
-  #   \item{LipidIN}{Logical flag indicating whether LipidIN Analysis is enabled.}
-  #   \item{LipidIN_ppm1}{Primary mass tolerance (ppm) used by LipidIN.}
-  #   \item{LipidIN_ppm2}{Secondary mass tolerance (ppm) used by LipidIN.}
-  #   \item{LipidIN_priority}{Execution priority assigned to LipidIN.}
-  #   \item{DreaMS}{Logical flag indicating whether DreaMS Analysis is enabled.}
-  #   \item{DreaMS_priority}{Execution priority assigned to DreaMS.}
-  # }
-  # @keywords internal
-  ToolSettings <- reactiveValues(
-    LipidIN = TRUE,
-    LipidIN_ppm1 = 10,
-    LipidIN_ppm2 = 50,
-    LipidIN_priority = "basic",
-    DreaMS = TRUE,
-    DreaMS_priority = "basic"
-  )
-  
   # Application results values
   #
   # Stores the spectra object and the analysis results
@@ -118,6 +101,8 @@ app_server <- function(input, output, session) {
   # \describe{
   #   \item{spectra}{MS2 Spectra Object}
   #   \item{results}{dataframe of the passed filters}
+  #   \item{res_settings}{The setting list the analysis was run with.}
+  #   \item{priorities}{priorities of the filters}
   #   \item{running}{state of the analysis}
   #   \item{log}{logs of the analysis}
   # }
@@ -130,35 +115,45 @@ app_server <- function(input, output, session) {
     running = FALSE,
     log = NULL
   )
+  log_state <- reactiveValues(file = NULL)#file that is written while the analysis is running
+  log_text <- reactiveVal("")#contents of the log_state file 
   
-  
-  log_state <- reactiveValues(file = NULL)
-  log_text <- reactiveVal("")
+  #MS2 file input
+  ms2_file_path <- reactive(input$ms2_file$datapath) #hold the filepath of the ms2 input field
   
   #optional inputs
-  ms1_data <- reactiveVal(NULL)
-  sirius_data <- reactiveVal(NULL)
+  ms1_data <- reactiveVal(NULL) #csv table or MetaboScape MS1 table of the samples MS1 data
+  sirius_data <- reactiveVal(NULL) #SIRIUS data from canopus_formula_summary with the columns mappingFeatureId, molecularFormula and NPC.class
   
-  #MetaboScape Authentification and Projects, Versions: "2025b" or "2026b"
+  # MetaboScape Server connection
+  #
+  # Stores if authenticated and to which Server version
+  #
+  # @details
+  # The following values are maintained:
+  # \describe{
+  #   \item{authenticated}{Boolean wheater the user is logged in. (initial FALSE)}
+  #   \item{MetaboVersion}{Version of the MetaboScape server. Values: 2025b or 2026b (initial 2025b)}
+  #   \item{pending_action}{}
+  # }
+  # @keywords internal  
   metaboAuth <- reactiveValues(
     authenticated = FALSE, 
     MetaboVersion = "2025b",
     pending_action = NULL
     )
-  MetaboAPI <- reactive({getMetaboScapeConnection(metaboAuth$MetaboVersion)})
-  MetaboScapeProjects <- reactiveVal(list())
-  MetaboSelectedProjectID <- reactiveVal("")
-  MetaboAnnotationData <- reactiveVal(NULL)
   
-  ms2_file_path <- reactive(input$ms2_file$datapath)
+  MetaboAPI <- reactive({getMetaboScapeConnection(metaboAuth$MetaboVersion)}) #operations from the API to get MetaboScape data
+  MetaboScapeProjects <- reactiveVal(list()) #List of MetaboScape projects
+  MetaboSelectedProjectID <- reactiveVal("") #ID of the selected MetaboScape project
+  MetaboAnnotationData <- reactiveVal(NULL) #dataframe with the name and formuala of MetaboScape data
+  
   
   checked_features <- reactiveVal(NULL) 
   
   feature_keys <- reactiveVal(NULL)
-  mod_DreaMS_Network_server("mod_DreaMS_Network",feature_keys,
-                            ms2_file_path, selected_feature_id, 
-                            reactive(analysis_results$results))
   
+  #maximum elements the the calculation of the precursor formula
   formula_elements <- reactiveValues(
     max_C = 50,
     max_H = 100,
@@ -168,86 +163,69 @@ app_server <- function(input, output, session) {
     max_S = 3,
     additional_elements = ""
   )
+  
+  #Value that gets the loaded lipid definition values and as reactive is given to the server so it can change with the loaded values.
+  lipid_load_trigger <- reactiveVal(NULL)
+  
 
   #-----------------------------------------------------------------------------
-  # ObserveEvent of Reactive Variables
+  # Simple ObserveEvent of Reactive Variables
   #-----------------------------------------------------------------------------
   
   #basic filter events
-  observeEvent(input$mz_min, {
-    basicFilterValues$mz_min <- input$mz_min
-  })
-  observeEvent(input$mz_max, {
-  })
-  observeEvent(input$mz_priority, {
-    basicFilterValues$mz_priority <- input$mz_priority
-  })
-  observeEvent(input$rt_min, {
-    basicFilterValues$rt_min <- input$rt_min
-  })
-  observeEvent(input$rt_max, {
-    basicFilterValues$rt_max <- input$rt_max
-  })
-  observeEvent(input$rt_priority, {
-    basicFilterValues$rt_priority <- input$rt_priority
-  })
-  observeEvent(input$n_peaks_min, {
-    basicFilterValues$n_peaks_min <- input$n_peaks_min
-  })
-  observeEvent(input$n_peaks_max, {
-    basicFilterValues$n_peaks_max <- input$n_peaks_max
-  })
-  observeEvent(input$n_peaks_max, {
-    basicFilterValues$n_peaks_max <- input$n_peaks_max
-  })
-  observeEvent(input$n_peaks_priority, {
-    basicFilterValues$n_peaks_priority <- input$n_peaks_priority
-  })
+  observeEvent(input$mz_min, {basicFilterValues$mz_min <- input$mz_min})
+  observeEvent(input$mz_max, {basicFilterValues$mz_max <- input$mz_max})
+  observeEvent(input$mz_priority, {basicFilterValues$mz_priority <- input$mz_priority})
+  observeEvent(input$rt_min, {basicFilterValues$rt_min <- input$rt_min})
+  observeEvent(input$rt_max, {basicFilterValues$rt_max <- input$rt_max})
+  observeEvent(input$rt_priority, {basicFilterValues$rt_priority <- input$rt_priority})
+  observeEvent(input$n_peaks_min, {basicFilterValues$n_peaks_min <- input$n_peaks_min})
+  observeEvent(input$n_peaks_max, {basicFilterValues$n_peaks_max <- input$n_peaks_max})
+  observeEvent(input$n_peaks_max, {basicFilterValues$n_peaks_max <- input$n_peaks_max})
+  observeEvent(input$n_peaks_priority, {basicFilterValues$n_peaks_priority <- input$n_peaks_priority})
+  
   #Noise filtering
-  observeEvent(input$fixedThreshold_value, {
-    basicFilterValues$fixed_threshold <- input$fixedThreshold_value
-  })
-  observeEvent(input$percentThreshold_value, {
-    basicFilterValues$percent_threshold <- input$percentThreshold_value
-  })
-  observeEvent(input$radio_minIntensity, {
-    basicFilterValues$min_filtering_type <- input$radio_minIntensity
-  })
-  observeEvent(input$radio_FilteringMethod, {
-    basicFilterValues$noiseFiltering_method <- input$radio_FilteringMethod
-  })
-  #Tools setting events
-  observeEvent(input$DreaMS_active, {
-    ToolSettings$DreaMS <- input$DreaMS_active
-  })
-  
+  observeEvent(input$fixedThreshold_value, {basicFilterValues$fixed_threshold <- input$fixedThreshold_value})
+  observeEvent(input$percentThreshold_value, {basicFilterValues$percent_threshold <- input$percentThreshold_value})
+  observeEvent(input$radio_minIntensity, {basicFilterValues$min_filtering_type <- input$radio_minIntensity})
+  observeEvent(input$radio_FilteringMethod, {basicFilterValues$noiseFiltering_method <- input$radio_FilteringMethod})
+
   #Tolerance
-  
-  observeEvent(input$tolerance_ppm, {
-    basicFilterValues$tolerance_ppm <- input$tolerance_ppm
-  })
-  
-  observeEvent(input$minimum_dalton, {
-    basicFilterValues$minimum_dalton <- input$minimum_dalton
-  })
+  observeEvent(input$tolerance_ppm, {basicFilterValues$tolerance_ppm <- input$tolerance_ppm})
+  observeEvent(input$minimum_dalton, {basicFilterValues$minimum_dalton <- input$minimum_dalton})
   
   # states
-  observeEvent(input$mode,         { state$mode <- input$mode })
+  observeEvent(input$mode,{ state$mode <- input$mode })
 
   #MS1 data
   observeEvent(input$ms1_file,{
     ms1_data(read_csv(input$ms1_file$datapath))
   })
   
-  #SIRIUS
+  #SIRIUS load csv or tsv file
   observeEvent(input$sirius_file,{
     path <- input$sirius_file$datapath
     ext <- tools::file_ext(path)
-    sirius_data = switch(  
-      ext, 
-      "csv" = read_csv(path, col_select = c("mappingFeatureId", "molecularFormula", "NPC#class")),
-      "tsv" = read_tsv(path, col_select = c("mappingFeatureId", "molecularFormula", "NPC#class")),
+    
+    required_cols <- c("mappingFeatureId", "molecularFormula", "NPC#class")
+    header <- switch(
+      ext,
+      "csv" = names(readr::read_csv(path, n_max = 0, show_col_types = FALSE)),
+      "tsv" = names(readr::read_tsv(path, n_max = 0, show_col_types = FALSE)),
+      NULL
+    )
+    missing_cols <- setdiff(required_cols, header)
+    
+    if (length(missing_cols) > 0) {
+      showNotification(paste("SIRIUS file is missing columns:", paste(missing_cols, collapse = ", ")))
       return(NULL)
+    }
+    
+    sirius_data <- switch(
+      ext,
+      "csv" = readr::read_csv(path, col_select = all_of(required_cols)),
+      "tsv" = readr::read_tsv(path, col_select = all_of(required_cols)),
+      NULL
     )
     names(sirius_data)[names(sirius_data) == "NPC#class"] <- "NPC.class"
     sirius_data(sirius_data)
@@ -258,6 +236,8 @@ app_server <- function(input, output, session) {
   # ObserveEvent of Outputs and Buttons
   #-----------------------------------------------------------------------------
   
+  #require_auth is a function that is added by the MetaboAuth Server to the reactiveValues metaboAuth 
+  #opens a identification window if not logged in and after logging in opens with selectProject_from_metaboscape the project selection window
   observeEvent(input$extract_ms2, {
     metaboAuth$require_auth(function() {
       selectProject_from_metaboscape()   
@@ -265,11 +245,9 @@ app_server <- function(input, output, session) {
   })
   
   
-  # Output MS2 file name
+  # MS2 file name
   MS2file_info <- reactive({
-    if (is.null(input$ms2_file)) {
-      NULL
-    } else {
+    if (is.null(input$ms2_file)) {NULL} else {
       state$newMS2data <- TRUE
       MetaboSelectedProjectID("")
       state$MS2file_name <- input$ms2_file$name
@@ -277,9 +255,8 @@ app_server <- function(input, output, session) {
     }
   })
   
-  output$MS2file_info <- renderText({
-    state$MS2file_name
-  })
+  #Output of the MS2 file name in the Setup
+  output$MS2file_info <- renderText({state$MS2file_name})
   
   # Button Start Analysis
   observeEvent(input$start_analysis, {
@@ -296,18 +273,8 @@ app_server <- function(input, output, session) {
 
   })
   
-  # Button Return to Setup
-  observeEvent(input$back_to_welcome, {
-    state$screen <- "Setup"
-  })
-  observeEvent(input$back_to_results, {
-    state$screen <- "Results"
-  })
-  observeEvent(input$back_to_analysis, {
-    state$screen <- "Analysis"
-  })
   
- #export Results
+ #export Results as csv
   output$export_results <- downloadHandler(
     filename = function() {
       if(is.null(input$project_name) || input$project_name == "") {
@@ -368,7 +335,6 @@ app_server <- function(input, output, session) {
       settings_list <- create_settings_list(
         state = reactiveValuesToList(state),
         basicFilterValues = reactiveValuesToList(basicFilterValues),
-        toolSettings = reactiveValuesToList(ToolSettings),
         cards   = all_cards_data(), 
         lipid_definition = lipid_definition())
       
@@ -376,31 +342,7 @@ app_server <- function(input, output, session) {
     },
     contentType = "text/brkrrba"
   )
-  
-  #About Page
-    mod_about_server("about_1")
-    
-    observeEvent(
-      c(input$back_to_welcome, input$back_to_analysis, input$back_to_results),
-      {
-        updateTabsetPanel(session, "page", selected = "main")
-      },
-      ignoreInit = TRUE,
-      priority = 10 
-    )
-    
-    
-    observeEvent(input$about_open, {
-      updateTabsetPanel(session, "page", selected = "about")
-      shinyjs::runjs("window.scrollTo(0, 0);")  
-    })
-    
-    observeEvent(input$about_back, {
-      updateTabsetPanel(session, "page", selected = "main")
-    })
-    
-  
-  
+
   #-----------------------------------------------------------------------------
   # Load and Save Project
   #-----------------------------------------------------------------------------
@@ -417,7 +359,6 @@ app_server <- function(input, output, session) {
       save <- setup_and_save_project(create_settings_list(
         state = reactiveValuesToList(state),
         basicFilterValues = reactiveValuesToList(basicFilterValues),
-        toolSettings = reactiveValuesToList(ToolSettings),
         cards   = all_cards_data(), 
         lipid_definition = lipid_definition()),
         analysis_results$res_settings,
@@ -446,11 +387,6 @@ app_server <- function(input, output, session) {
     state$mode <- pi$mode
     state$screen <- pi$screen
     state$score_threshold <- as.numeric(pi$score_threshold)
-    
-    
-    dr <- settings_list$DreaMS_settings
-    ToolSettings$DreaMS <- dr$active
-    ToolSettings$DreaMS_priority <- dr$priority
     
     bf <- settings_list$basicFilters
     basicFilterValues$mz_min <- bf$mz_min
@@ -545,18 +481,6 @@ app_server <- function(input, output, session) {
 
   }
   
-  #-----------------------------------------------------------------------------
-  # Lipid Design
-  #-----------------------------------------------------------------------------
-  
-  lipid_load_trigger <- reactiveVal(NULL)
-  
-  lipidDefinitionServer <- mod_LipidDefinition_server("LipidDefinition_1", lipid_load_trigger)
-  
-  lipid_definition <- reactive({
-    lipidDefinitionServer()
-
-  })
   
   #-----------------------------------------------------------------------------
   # Results
@@ -607,7 +531,6 @@ app_server <- function(input, output, session) {
     settings <- create_settings_list(
       state             = reactiveValuesToList(state),
       basicFilterValues = reactiveValuesToList(basicFilterValues),
-      toolSettings      = reactiveValuesToList(ToolSettings),
       cards             = all_cards_data(),
       lipid_definition   = lipid_definition()
       )
@@ -723,8 +646,7 @@ app_server <- function(input, output, session) {
   #-------------------------------------------------------------------------------
   # MetaboScape API
   #-------------------------------------------------------------------------------
-  mod_MetaboScape_auth_server("auth", metaboAuth)
-  
+
   selectProject_from_metaboscape <- function(){
     if(length(MetaboScapeProjects()) == 0){
       
@@ -890,6 +812,11 @@ app_server <- function(input, output, session) {
   # Screens hide/show
   #-----------------------------------------------------------------------------
   
+  # Buttons Navigation between Setup, Analysis and Results
+  observeEvent(input$back_to_welcome, {state$screen <- "Setup"})
+  observeEvent(input$back_to_results, {state$screen <- "Results"})
+  observeEvent(input$back_to_analysis, {state$screen <- "Analysis"})
+  
   observeEvent(state$screen, {
     shinyjs::hide("welcome_screen")
     shinyjs::hide("cards_section")
@@ -909,6 +836,27 @@ app_server <- function(input, output, session) {
       shinyjs::show("results_screen")
     }
   }, ignoreNULL = FALSE)
+  
+  #--------- About Page ---------------------
+  
+  #change to main page
+  observeEvent(
+    c(input$back_to_welcome, input$back_to_analysis, input$back_to_results),
+    {
+      updateTabsetPanel(session, "page", selected = "main")
+    },
+    ignoreInit = TRUE,
+    priority = 10 
+  )
+  
+  #Open About page
+  observeEvent(input$about_open, {
+    updateTabsetPanel(session, "page", selected = "about")
+    shinyjs::runjs("window.scrollTo(0, 0);")  
+  })
+  
+  #Leave About page
+  observeEvent(input$about_back, {updateTabsetPanel(session, "page", selected = "main")})
   
   
   #-----------------------------------------------------------------------------
@@ -1900,6 +1848,25 @@ app_server <- function(input, output, session) {
         if(!is.null(ms1_data())) plotOutput("ms1_plot")
       )
     })
+    
+    #-----------------------------------------------------------------------------
+    # Module Server
+    #-----------------------------------------------------------------------------
+    
+    #The DreaMS module makes the connection to the DreaMS container and builds the interface with the plot for interacting with the embedding distance
+    mod_DreaMS_Network_server("mod_DreaMS_Network",feature_keys,
+                              ms2_file_path, selected_feature_id, 
+                              reactive(analysis_results$results))
+    
+    #The About Server builds the About page with general tool information
+    mod_about_server("about_1")
+    
+    #The lipid definition server handles everything about the chains and validations
+    lipidDefinitionServer <- mod_LipidDefinition_server("LipidDefinition_1", lipid_load_trigger)
+    lipid_definition <- reactive({lipidDefinitionServer()}) #The return of the server is part of the settingslist
+    
+    #The MetaboScape Server coordinates authentication and connection to the API
+    mod_MetaboScape_auth_server("auth", metaboAuth)
 
 }
 
