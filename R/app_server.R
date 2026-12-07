@@ -837,7 +837,7 @@ app_server <- function(input, output, session) {
     }
   }, ignoreNULL = FALSE)
   
-  #--------- About Page ---------------------
+  #.............. About Page .............
   
   #change to main page
   observeEvent(
@@ -1403,12 +1403,42 @@ app_server <- function(input, output, session) {
   
   selected_spectrum <- reactive({
     req(selected_feature_id())
+    
+    if (is.null(analysis_results$spectra)) {
+      SelectedProjectID <- MetaboSelectedProjectID()
+      api      <- if (SelectedProjectID != "") MetaboAPI() else NULL
+      ms2_path <- ms2_file_path()
+      
+      future({
+        if (SelectedProjectID != "") {
+          featureTable <- createSpectradf(operations = api, featureTableId = SelectedProjectID)
+          Spectra(featureTable)
+        } else if (!is.null(ms2_path)) {
+          load_spectra(ms2_path)
+        } else {
+          NULL
+        }
+      }) %...>% (function(spectra) {
+        if (is.null(spectra)) return(invisible(NULL))
+        if (isTRUE(state$newMS2data)) selected_feature_id(NULL)
+        state$newMS2data <- FALSE
+        analysis_results$spectra <- spectra
+        feature_keys(spectra$FEATURE_KEY)
+      }) %...!% (function(e) {
+        message("Future failed - loading Spectra: ", conditionMessage(e))
+      })
+    }
+    
+    req(analysis_results$spectra, selected_feature_id())
     get_spectrum_by_id(analysis_results$spectra, selected_feature_id())
   })
   
   plot_ctx <- reactive({
-    req(analysis_results$res_settings)
-    prepare_plot_context(analysis_results$res_settings)
+    if (isTruthy(analysis_results$res_settings)) {
+      prepare_plot_context(analysis_results$res_settings)
+    } else {
+      prepare_plot_context(NULL)
+    }
   })
   
   
@@ -1598,17 +1628,6 @@ app_server <- function(input, output, session) {
     
   })
   
-  mod_SpectrumVisualization_server(
-    "spectrum_plot_mod",
-    spectrum_r        = selected_spectrum,
-    settings_list_r   = reactive(analysis_results$res_settings),
-    results_r         = reactive({
-      req(nrow(analysis_results$results) > 0, selected_feature_id())
-      analysis_results$results[analysis_results$results$FEATURE_ID == selected_feature_id(), ]
-    }),
-    set_isotope_sum_r = set_isotope_sum,
-    ctx_r             = plot_ctx
-  )
   
   output$ms1_plot <- renderPlot({
     req(selected_feature_id())
@@ -1730,88 +1749,40 @@ app_server <- function(input, output, session) {
         return(div(class = "placeholder-text", "Select Feature"))
       }
       featureID <- selected_feature_id()
-
       spectrum_info <- selected_spectrum()
+      req(spectrum_info)
+
       pol_col <- intersect(c("POLARITY", "IONMODE", "ionmode", "Ion_mode", "polarity"),spectraVariables(analysis_results$spectra))[1]
       adduct_col <- intersect(c("Adduct", "adducts", "ADDUCT", "ION", "Precursor_type"),spectraVariables(analysis_results$spectra))[1]
       adducts <- if(is.na(adduct_col)) "-" else paste(unlist(spectrum_info[[adduct_col]]), collapse = ", ")
       
-      annotationDetails <- NULL
-
-      
-      # 1. SIRIUS annotations
-      if (!is.null(sirius_data())) {
-        sirius_data <- sirius_data()
-        sirius_data <- sirius_data[as.character(sirius_data$mappingFeatureId) == featureID,, drop = FALSE]
-        if(nrow(sirius_data) != 0){
-          annotationDetails <- data.frame(
-            id = featureID,
-            primaryAnnotation.formula = sirius_data$molecularFormula,
-            primaryAnnotation.name = paste("NPC class:", sirius_data[["NPC.class"]]),
-            primaryAnnotation.tool = "SIRIUS"
-          )
-        }
-      }
-
-      # 2.using MetaboAnnotationData
-      if (!is.null(MetaboAnnotationData())) {
-        tmp <- MetaboAnnotationData()[featureID, , drop = FALSE]
-        if (nrow(tmp) > 0 && !is.na(tmp$primaryAnnotation.formula)) {
-          annotationDetails <- tmp
-        }
-      }
-
-      # 3. formula from mgf
-      if (is.null(annotationDetails) &&
-          "FORMULA" %in% spectraVariables(spectrum_info)) {
-        annotationDetails <- data.frame(
-          id = featureID,
-          primaryAnnotation.formula = spectrum_info$FORMULA,
-          primaryAnnotation.name = ifelse(
-            "NAME" %in% spectraVariables(spectrum_info),
-            spectrum_info$NAME,
-            "-"
-          ),
-          primaryAnnotation.tool = "MGF"
-        )
-      }
-      
-      # 4. calculate formula
-      if (is.null(annotationDetails) && !is.na(adduct_col)) {
-        calculated_formulas <- calculateFormulaFromMass(
-          spectrum_info$precursorMz,
-          unlist(spectrum_info[[adduct_col]])[1]
-        )
-        annotationDetails <- data.frame(
-          id = featureID,
-          primaryAnnotation.formula = calculated_formulas$formula[1],
-          primaryAnnotation.name = "-",
-          primaryAnnotation.tool = "Decomposed Mass"
-        )
-      }
-      # 5. empty formula
-      if (is.null(annotationDetails)){
-        annotationDetails <- data.frame(
-          id = featureID,
-          primaryAnnotation.formula = "-",
-          primaryAnnotation.name = "-",
-          primaryAnnotation.tool = "-"
-        )
-      }
+      max_elements <- paste0(
+        "C", formula_elements$max_C,
+        "H", formula_elements$max_H,
+        "N", formula_elements$max_N,
+        "O", formula_elements$max_O,
+        "P", formula_elements$max_P,
+        "S", formula_elements$max_S,
+        formula_elements$additional_elements
+      )
+      formula_df <- getFormulaAnnotations(sirius_data(),MetaboAnnotationData(),
+                  spectrum_info,adduct_col,max_elements,featureID)
+      has_formula <- !sapply(formula_df$formula, function(x){x == "NULL"})
+      formula_results <- formula_df[has_formula, ][1, , drop = FALSE]
 
       tagList(
         div(
           class = "flex-distance",
           div(class = "info-pill", strong("Formula: "),
-              annotationDetails$primaryAnnotation.formula
+              formula_results$formula
           ),
           div(class = "info-pill",strong("Name: "),
-              annotationDetails$primaryAnnotation.name
+              formula_results$name
           ),
           div(
             class = "info-pill",
             strong("Tool: "),
-            span(annotationDetails$primaryAnnotation.tool),
+            span(formula_results$tool),
             actionButton(
               "formulaTool_info",
               label = NULL,
@@ -1843,15 +1814,15 @@ app_server <- function(input, output, session) {
           ) 
         ),
         mod_SpectrumVisualization_ui("spectrum_plot_mod"),
-        DT::dataTableOutput("filter_results_tableDT"),
+        if(!is.null(analysis_results$results)) DT::dataTableOutput("filter_results_tableDT"),
         actionButton("set_isotope_sum_Button", "Summarize Peaks"),
         if(!is.null(ms1_data())) plotOutput("ms1_plot")
       )
     })
     
-    #-----------------------------------------------------------------------------
-    # Module Server
-    #-----------------------------------------------------------------------------
+  #-----------------------------------------------------------------------------
+  # Module Server
+  #-----------------------------------------------------------------------------
     
     #The DreaMS module makes the connection to the DreaMS container and builds the interface with the plot for interacting with the embedding distance
     mod_DreaMS_Network_server("mod_DreaMS_Network",feature_keys,
@@ -1867,6 +1838,18 @@ app_server <- function(input, output, session) {
     
     #The MetaboScape Server coordinates authentication and connection to the API
     mod_MetaboScape_auth_server("auth", metaboAuth)
+    
+    mod_SpectrumVisualization_server(
+      "spectrum_plot_mod",
+      spectrum_r        = selected_spectrum,
+      settings_list_r   = reactive(analysis_results$res_settings),
+      results_r         = reactive({
+        if(NROW(analysis_results$results) > 0)analysis_results$results[analysis_results$results$FEATURE_ID == selected_feature_id(), ]
+        else NULL
+      }),
+      set_isotope_sum_r = set_isotope_sum,
+      ctx_r             = plot_ctx
+    )
 
 }
 

@@ -54,6 +54,10 @@ mod_DreaMS_Network_server <- function(id, Feature_keys, ms2_file_path_r, selecte
         showNotification("DreaMS server is not reachable right now. Please try again later.", type = "error")
         return()
       }
+      else if(is.null(ms2_file_path_r())){
+        showNotification("No MS2 data uploaded.", type = "warning")
+        return()
+      }
       id <- tryCatch(dreams_submit(ms2_file_path_r()), 
                     error = function(e) {
                       showNotification(paste("Could not start DreaMS job:", conditionMessage(e)), type = "error")
@@ -72,7 +76,7 @@ mod_DreaMS_Network_server <- function(id, Feature_keys, ms2_file_path_r, selecte
 
       st <- tryCatch(dreams_status(id), error = function(e) list(status = "unreachable"))
       job_state(st)
-
+      
       if (st$status == "unreachable") {
         fails(isolate(fails()) + 1)
         if (isolate(fails()) >= 12) {   # about one minute without an answer
@@ -144,7 +148,7 @@ mod_DreaMS_Network_server <- function(id, Feature_keys, ms2_file_path_r, selecte
               ns = ns,
               selectizeInput(
                 inputId = ns("filter_cols"),
-                label = "Filters",
+                label = NULL,
                 choices  = filters,
                 selected = NULL,
                 multiple = TRUE,                 
@@ -197,17 +201,23 @@ mod_DreaMS_Network_server <- function(id, Feature_keys, ms2_file_path_r, selecte
     # data for the plot
     plot_df <- reactive({
       req(embeddings())
+      n_embeddings <- nrow(embeddings())
       
       coords <- uwot::umap(
         embeddings(),
-        n_neighbors = 5,
+        n_neighbors = ifelse(n_embeddings < 20, max(2, floor(n_embeddings / 3)), 10),
         min_dist    = 0.1,
         metric      = "cosine",
         n_threads   = 4
       )
-      if(is.null(Feature_keys())) keys <- as.character(1:nrow(embeddings())) else keys <- Feature_keys()
-      embed_df <- data.frame(id = keys, x = coords[, 1], y = coords[, 2])
       
+      keys <- isolate(Feature_keys())
+      if (is.null(keys) || length(keys) != n_embeddings) {
+        keys <- as.character(seq_len(n_embeddings))
+      }
+      
+      embed_df <- data.frame(id = keys, x = coords[, 1], y = coords[, 2])
+
       res <- results_r()
       if (!is.null(res) && nrow(res) > 0) {
         start_filtercols <- ifelse("metaboScape_ID" %in% colnames(res), 3, 2)
@@ -237,6 +247,8 @@ mod_DreaMS_Network_server <- function(id, Feature_keys, ms2_file_path_r, selecte
     output$umap <- plotly::renderPlotly({
       req(plot_df())
       df <- plot_df()
+      
+      if(!is.null(Feature_keys()) && nrow(df) == length(Feature_keys()))df$id <- Feature_keys()
 
       base_marker <- list(size = 9, line = list(color = "white", width = 1))
       
@@ -271,7 +283,7 @@ mod_DreaMS_Network_server <- function(id, Feature_keys, ms2_file_path_r, selecte
           df, x = ~x, y = ~y, key = ~id, text = ~hover, hoverinfo = "text",
           source = "umap", type = "scattergl", mode = "markers",
           marker = c(base_marker, list(
-            color = ~score, colorscale = "Viridis", opacity = 0.85,
+            color = ~score, colorscale = "RdBu", opacity = 0.85,
             colorbar = list(title = "Score", thickness = 10, len = 0.5, outlinewidth = 0)
           ))
         )
@@ -315,8 +327,9 @@ mod_DreaMS_Network_server <- function(id, Feature_keys, ms2_file_path_r, selecte
       
       # selection circle = always the last trace
       sel <- isolate(selected_feature_id_r())
-      idx <- match(as.character(sel), as.character(df$id))
+      idx <- if (length(sel) == 1) match(as.character(sel), as.character(df$id)) else NA_integer_
       has_sel <- !is.na(idx)
+      
       p <- plotly::add_trace(
         p,
         x = if (has_sel) df$x[idx] else df$x[1],
@@ -326,7 +339,7 @@ mod_DreaMS_Network_server <- function(id, Feature_keys, ms2_file_path_r, selecte
         marker = list(size = 30, color = "rgba(255,99,71,0.18)",
                       line = list(color = "#e8553d", width = 2))
       )
-      circle_idx(n_traces)        
+      circle_idx(n_traces)
       
       umap_layout(p) |>
         plotly::layout(legend = list(orientation = "h", y = -0.05, x = 0.5, xanchor = "center"))
@@ -338,21 +351,21 @@ mod_DreaMS_Network_server <- function(id, Feature_keys, ms2_file_path_r, selecte
       req(has_umap())
       observeEvent(plotly::event_data("plotly_click", source = "umap"), {
         ed <- plotly::event_data("plotly_click", source = "umap")
-        req(ed$key, Feature_keys())
+        req(ed$key)
         selected_feature_id_r(ed$key[[1]])
       })
       
-    }, once = TRUE)
+    })
 
     # selection changed (click or main server) -> only move the circle
     observe({
       sel <- selected_feature_id_r()
       df  <- plot_df()
       ci  <- circle_idx()
-      req(df)
+      req(df, sel)
       
       proxy <- plotly::plotlyProxy("umap", session)
-      idx   <- match(as.character(sel), as.character(df$id))
+      idx   <- if (length(sel) == 1) match(as.character(sel), as.character(df$id)) else NA_integer_
       
       if (is.na(idx)) {
         plotly::plotlyProxyInvoke(proxy, "restyle", list(visible = FALSE), list(ci))
@@ -368,6 +381,7 @@ mod_DreaMS_Network_server <- function(id, Feature_keys, ms2_file_path_r, selecte
     
     
   })
+  
 }
 
 

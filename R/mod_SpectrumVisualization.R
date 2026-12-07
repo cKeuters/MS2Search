@@ -22,7 +22,7 @@ mod_SpectrumVisualization_server <- function(id, spectrum_r, settings_list_r, re
     ctx <- ctx_r      
     
     built <- reactive({
-      req(spectrum_r(), nrow(results_r()) > 0)
+      req(spectrum_r())
       plottingSpectra(spectrum_r(), set_isotope_sum_r(), settings_list_r(), results_r(),
                       ctx(), show = isolate(input$overlays))
     })
@@ -145,6 +145,17 @@ prep_rule <- function(rule, mode) {
 #' @importFrom grDevices rainbow
 #' @noRd
 prepare_plot_context <- function(settings_list) {
+  if (is.null(settings_list)) {
+    return(list(
+      rules_prepped = list(),
+      chain_calcs   = list(),
+      validations   = list(),
+      levs          = character(0),
+      colors        = c(none = "#404040", `Intensity Filter` = "#D3D3D3"),
+      priorities    = "low",
+      tol           = function(x) x 
+    ))
+  }
   ld    <- settings_list$lipid_definition
   bf    <- settings_list$basicFilters
   mode  <- settings_list$project_info$mode
@@ -334,23 +345,32 @@ plottingSpectra <- function(spectrum, set_isotope_sum, settings_list, results,
                             ctx, show = character(0)) {
   mz <- unlist(spectrum$mz)
   intensities <- unlist(spectrum$intensity)
-  filtered_spectrum <- cleaning_ref(spectrum, settings_list$basicFilters)
-  if (set_isotope_sum) results <- summarize_isotope_peaks(results, spectrum)
+
+  overlays <- NULL
+  category <- rep("none", length(mz))
+  lvls <- "none"
   
-  start_filtercols <- which(colnames(results) == "peakCount_filter") + 1
-  filter_results <- results[, start_filtercols:(ncol(results) - 1), drop = FALSE]
-  filter_results[["Intensity Filter"]] <- list(setdiff(mz, unlist(filtered_spectrum$mz)))
-  
-  category <- resolve_filter_category(mz, filter_results, ctx$priorities)
-  category <- factor(category, levels = c("none", "Intensity Filter", ctx$levs))
-  nl <- neutral_losses_from_results(results, results$FEATURE_ID[1], ctx$rules_prepped,
-                                    spectrum, tol = settings_list$basicFilters$minimum_dalton)
-  
-  overlays <- list(
-    nl    = nl_specs(nl, ctx$colors),
-    chain = list(points_spec(chain_points(results, mz, intensities, ctx))),
-    val   = list(points_spec(validation_points(results, mz, intensities, ctx)))
-  )
+
+  if (!is.null(results) && nrow(results) > 0) {
+    if (set_isotope_sum) results <- summarize_isotope_peaks(results, spectrum)
+    filtered_spectrum <- cleaning_ref(spectrum, settings_list$basicFilters)
+    
+    start_filtercols <- which(colnames(results) == "peakCount_filter") + 1
+    filter_results <- results[, start_filtercols:(ncol(results) - 1), drop = FALSE]
+    filter_results[["Intensity Filter"]] <- list(setdiff(mz, unlist(filtered_spectrum$mz)))
+    
+    category <- resolve_filter_category(mz, filter_results, ctx$priorities)
+    lvls <- c("none", "Intensity Filter", ctx$levs)
+    nl <- neutral_losses_from_results(results, results$FEATURE_ID[1], ctx$rules_prepped,
+                                      spectrum, tol = settings_list$basicFilters$minimum_dalton)
+
+    overlays <- list(
+      nl    = nl_specs(nl, ctx$colors),
+      chain = list(points_spec(chain_points(results, mz, intensities, ctx))),
+      val   = list(points_spec(validation_points(results, mz, intensities, ctx)))
+    )
+  }
+  category <- factor(category, levels = lvls)
 
   # overlay traces come first -> their indices are known (0-based, as plotly.js expects)
   fig <- plot_ly()
@@ -363,6 +383,7 @@ plottingSpectra <- function(spectrum, set_isotope_sum, settings_list, results,
     n <- n + length(specs)
   }
 
+
   fig <- fig %>%
     add_segments(x = spectrum$precursorMz, xend = spectrum$precursorMz, 
                  y = 0, yend = max(intensities),
@@ -373,15 +394,14 @@ plottingSpectra <- function(spectrum, set_isotope_sum, settings_list, results,
   for (lv in levels(category)) {
     i <- which(category == lv)
     if(length(mz[i])==0) next
-    
     if (!length(i)) next
     col <- unname(ctx$colors[lv])
-
+    
     fig <- fig %>% add_segments(
       x = mz[i], xend = mz[i], y = 0, yend = intensities[i],
       name = lv, legendgroup = lv,
       line = list(color = col, width = 1),
-      text = hover[i], hoverinfo = "text", showlegend = TRUE, inherit = FALSE
+      text = hover[i], hoverinfo = "text", showlegend = length(lvls) > 1, inherit = FALSE
     )
   }
 
